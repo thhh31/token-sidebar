@@ -62,6 +62,11 @@ if [[ $command == release-notarized ]]; then
     }
 fi
 
+if [[ $command == release* ]] && ! python3 -c 'import sys; sys.exit(sys.version_info < (3, 11))'; then
+    echo "Release packaging requires Python 3.11 or later." >&2
+    exit 1
+fi
+
 toolchain="$(cd "$(dirname "$(xcrun --find swiftc)")/.." && pwd -P)"
 flags=(-parse-as-library -swift-version 6)
 tests=(test --disable-xctest)
@@ -145,7 +150,11 @@ if [[ $command != release* && ( -e "$app" || -L "$app" ) ]]; then
     fi
 fi
 stage="$(mktemp -d .build/bundle.XXXXXXXX)"
+mounted_image=""
 cleanup_bundle() {
+    if [[ -n $mounted_image ]]; then
+        hdiutil detach "$mounted_image" || return 1
+    fi
     if [[ -d "$stage/previous.app" && ! -e "$app" ]]; then
         mv "$stage/previous.app" "$app" || return 1
     fi
@@ -194,7 +203,7 @@ if [[ $command == release* ]]; then
     package="$stage/release"
     zip_name="TokenSidebar-macOS-universal.zip"
     dmg_name="TokenSidebar-macOS-universal.dmg"
-    mkdir -p "$package" "$stage/disk-image" "$stage/zip-check"
+    mkdir -p "$package" "$stage/installer" "$stage/zip-check"
 
     ditto -c -k --sequesterRsrc --keepParent "$stage/$app" "$package/$zip_name"
     unzip -tq "$package/$zip_name"
@@ -206,10 +215,16 @@ if [[ $command == release* ]]; then
         xcrun stapler validate "$stage/zip-check/$app"
     fi
 
-    ditto "$stage/$app" "$stage/disk-image/$app"
-    ln -s /Applications "$stage/disk-image/Applications"
-    hdiutil create -volname "Token Sidebar" -srcfolder "$stage/disk-image" \
-        -fs HFS+ -format UDZO -imagekey zlib-level=9 "$package/$dmg_name"
+    # Render Retina artwork and build the Finder layout without a GUI session.
+    xcrun swiftc "${host_flags[@]}" Tools/Installer/Background.swift -o "$stage/MakeInstallerBackground"
+    "$stage/MakeInstallerBackground" "$stage/installer"
+    python3 -m venv "$stage/installer-tools"
+    installer_python="$stage/installer-tools/bin/python"
+    "$installer_python" -m pip --disable-pip-version-check install --only-binary=:all: \
+        --require-hashes -r Tools/Installer/requirements.txt
+    "$installer_python" -m dmgbuild -s Tools/Installer/layout.py \
+        -D "app=$PWD/$stage/$app" -D "background=$PWD/$stage/installer/background.tiff" \
+        "Token Sidebar" "$package/$dmg_name"
     if [[ $command == release-notarized ]]; then
         identifier="$(plutil -extract CFBundleIdentifier raw Info.plist).dmg"
         codesign --force --identifier "$identifier" "${signing_args[@]}" "$package/$dmg_name"
@@ -220,6 +235,23 @@ if [[ $command == release* ]]; then
         spctl --assess --type open --context context:primary-signature --verbose=4 "$package/$dmg_name"
     fi
     hdiutil verify "$package/$dmg_name"
+
+    # Check the final mounted image, including the installer artwork and shortcut.
+    mount_point="$PWD/$stage/dmg-check"
+    mkdir "$mount_point"
+    hdiutil attach -readonly -nobrowse -mountpoint "$mount_point" "$package/$dmg_name"
+    mounted_image="$mount_point"
+    codesign --verify --strict "$mounted_image/$app"
+    diff -r "$stage/$app" "$mounted_image/$app"
+    test -L "$mounted_image/Applications"
+    test "$(readlink "$mounted_image/Applications")" = /Applications
+    test -s "$mounted_image/.DS_Store"
+    test -s "$mounted_image/.background.tiff"
+    if [[ $command == release-notarized ]]; then
+        xcrun stapler validate "$mounted_image/$app"
+    fi
+    hdiutil detach "$mounted_image"
+    mounted_image=""
 
     (
         cd "$package"

@@ -18,7 +18,7 @@ Prefer the ready-to-install universal app from [GitHub Releases](https://github.
 
 Install the verified app into the user's requested Applications directory, defaulting to `~/Applications/Token Sidebar.app`. Create the directory if needed. If replacing an existing copy, verify its bundle identifier matches, quit the running copy gracefully, and replace the whole bundle. Keep the existing copy recoverable until the replacement verifies. Use `ditto` to copy the bundle, preserving macOS metadata. If installation fails, restore the previous copy.
 
-If the user requests launch, use `open` with the installed app's absolute path. Release v1.0.0 is ad hoc signed and unnotarized. If Gatekeeper blocks a verified unnotarized release, leave macOS protections enabled and direct the user to [Apple's documented first-launch approval](https://support.apple.com/en-us/102445) for a trusted unnotarized app. If a release advertised as notarized fails assessment or Gatekeeper blocks it, report the failure to the user.
+If the user requests launch, use `open` with the installed app's absolute path. Releases through v1.0.1 are ad hoc signed and unnotarized. If Gatekeeper blocks a verified unnotarized release, leave macOS protections enabled and direct the user to [Apple's documented first-launch approval](https://support.apple.com/en-us/102445) for a trusted unnotarized app. If a release advertised as notarized fails assessment or Gatekeeper blocks it, report the failure to the user.
 
 First launch starts quota checks through installed, signed-in provider CLIs. The app can run without them. Mention any missing CLI the user wants to monitor, and avoid changing account credentials or installing unrelated software.
 

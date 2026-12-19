@@ -108,7 +108,7 @@ jobs:
           cat > "$notes" <<'NOTES'
           ## Install
 
-          - **DMG:** Open the disk image, drag Token Sidebar to Applications, then launch it.
+          - **DMG:** Open the disk image, follow the arrow from Token Sidebar to Applications, then launch the app.
           - **ZIP:** Extract the same app bundle for automated installation.
           - **SHA256SUMS.txt:** SHA-256 digests of both downloads.
 

@@ -41,6 +41,8 @@ Token Sidebar uses quota normalization derived from [T3 Code](https://github.com
 
 Update the version in `Info.plist` and run the offline tests. The [release workflow](.github/workflows/release.yml) builds and publishes the assets when a matching version tag is pushed to GitHub. By default, it produces the ad hoc signed `./build.sh release` archives.
 
+Release packaging uses Python 3.11+ to install the pinned [dmgbuild](https://dmgbuild.readthedocs.io/en/latest/) tooling in a temporary virtual environment. The build renders the Retina installer artwork and positions the real Finder icons using [Tools/Installer](Tools/Installer).
+
 ### Developer ID signing and notarization
 
 An active [Apple Developer Program membership](https://developer.apple.com/programs/) and a [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) with its private key are required.
