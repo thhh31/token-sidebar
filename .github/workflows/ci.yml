@@ -1,0 +1,48 @@
+name: macOS
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: macos-26
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check build inputs
+        run: |
+          swift --version
+          bash -n build.sh
+          plutil -lint Info.plist
+
+      - name: Run offline tests
+        run: ./build.sh test
+
+      - name: Check the standalone history readers
+        run: ./build.sh test-history
+
+      - name: Build and verify the app
+        run: |
+          ./build.sh
+          app="Token Sidebar.app"
+          codesign --verify --strict "$app"
+          test -x "$app/Contents/MacOS/TokenSidebar"
+          test -s "$app/Contents/Resources/AppIcon.icns"
+          cmp LICENSE "$app/Contents/Resources/LICENSE"
+          cmp Notices/T3Code.txt "$app/Contents/Resources/Notices/T3Code.txt"
+          cmp Notices/BrandMarks.md "$app/Contents/Resources/Notices/BrandMarks.md"
+          diff -r Sources/Assets "$app/Contents/Resources/Assets"
+          git diff --exit-code

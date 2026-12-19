@@ -1,0 +1,242 @@
+import Foundation
+import SQLite3
+
+enum SessionStatus: String, Sendable {
+    case running = "In progress"
+    case updating = "Updating"
+    case recent = "Recent"
+}
+
+struct SessionPreview: Identifiable, Sendable {
+    let provider: Provider
+    let key: String
+    let project: String?
+    let title: String?
+    let activity: String?
+    let excerpt: String?
+    let updated: Date
+    let status: SessionStatus
+
+    var id: String { "\(provider.rawValue):\(key)" }
+}
+
+struct SessionHistory: Sendable {
+    var home = FileManager.default.homeDirectoryForCurrentUser
+    var environment = ProcessInfo.processInfo.environment
+
+    func read(providers: [Provider], now: Date = .now) throws -> [SessionPreview] {
+        let cutoff = now.addingTimeInterval(-86_400)
+        var sessions: [SessionPreview] = []
+        for provider in providers {
+            try Task.checkCancellation()
+            let candidates: [SessionPreview]
+            switch provider {
+            case .codex: candidates = try codex(cutoff: cutoff, now: now)
+            case .claude: candidates = try claude(cutoff: cutoff, now: now)
+            case .antigravity: candidates = try antigravity(cutoff: cutoff, now: now)
+            }
+            var seen = Set<String>()
+            sessions += candidates.filter { $0.updated >= cutoff }.sorted(by: Self.precedes)
+                .filter { seen.insert($0.id).inserted }.prefix(4)
+        }
+        return sessions.sorted(by: Self.precedes)
+    }
+
+    private static func precedes(_ first: SessionPreview, _ second: SessionPreview) -> Bool {
+        let firstActive = first.status != .recent
+        let secondActive = second.status != .recent
+        if firstActive != secondActive { return firstActive }
+        if first.updated != second.updated { return first.updated > second.updated }
+        return first.id < second.id
+    }
+
+    private func directory(_ key: String, fallback: String) -> URL {
+        guard let value = environment[key], !value.isEmpty else { return home.appending(path: fallback) }
+        return URL(fileURLWithPath: (value as NSString).expandingTildeInPath, isDirectory: true)
+    }
+
+    private func files(_ directory: URL, matching predicate: (URL) -> Bool) -> [URL] {
+        let entries = try? FileManager.default.contentsOfDirectory(
+            at: directory, includingPropertiesForKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey],
+            options: [.skipsHiddenFiles]
+        )
+        return (entries ?? []).filter(predicate)
+    }
+
+    private func codex(cutoff: Date, now: Date) throws -> [SessionPreview] {
+        let root = directory("CODEX_HOME", fallback: ".codex")
+        let sessions = root.appending(path: "sessions").resolvingSymlinksInPath()
+        let indices = files(root) { $0.lastPathComponent.hasPrefix("state_") && $0.pathExtension == "sqlite" }
+            .sorted { $0.lastPathComponent.localizedStandardCompare($1.lastPathComponent) == .orderedDescending }
+        for file in indices.prefix(2) {
+            guard let db = PreviewDatabase(file) else { continue }
+            let columns = db.columns("threads")
+            guard ["id", "cwd", "title", "updated_at", "archived", "rollout_path", "source"].allSatisfy(columns.contains) else { continue }
+            let name = columns.contains("name") ? "COALESCE(NULLIF(name, ''), title)" : "title"
+            let time = columns.contains("updated_at_ms") ? "COALESCE(updated_at_ms, updated_at * 1000)" : "updated_at * 1000"
+            return try db.rows("""
+                SELECT id, cwd, substr(\(name), 1, 200), \(time), rollout_path
+                FROM threads WHERE archived = 0 AND instr(source, 'subagent') = 0
+                    AND \(time) >= \(Self.milliseconds(cutoff))
+                ORDER BY \(time) DESC LIMIT 12
+                """) { row in
+                    guard let key = row.text(0), let indexedAt = row.date(3) else { return nil }
+                    // A stale or imported index may point outside this Codex home.
+                    // Keep the summary, but only preview transcripts in its sessions folder.
+                    let tail = try row.text(4).flatMap { path -> TailActivity? in
+                        guard path.hasPrefix("/") else { return nil }
+                        let file = URL(fileURLWithPath: path, isDirectory: false)
+                        guard file.resolvingSymlinksInPath().path.hasPrefix(sessions.path + "/") else { return nil }
+                        return try TailActivity.read(file, provider: .codex)
+                    }
+                    let latest = tail?.updated ?? indexedAt
+                    return SessionPreview(provider: .codex, key: key,
+                                          project: Self.project(tail?.cwd ?? row.text(1)),
+                                          title: Self.preview(row.text(2), limit: 90), activity: tail?.activity,
+                                          excerpt: tail?.excerpt, updated: latest, status: tail?.status(at: now) ?? .recent)
+                } ?? []
+        }
+        return []
+    }
+
+    private func claude(cutoff: Date, now: Date) throws -> [SessionPreview] {
+        let root = directory("CLAUDE_CONFIG_DIR", fallback: ".claude").appending(path: "projects")
+        var candidates: [(URL, Date)] = []
+        for project in files(root, matching: { _ in true }) {
+            try Task.checkCancellation()
+            guard let info = try? project.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]),
+                  info.isDirectory == true, info.isSymbolicLink != true else { continue }
+            for file in files(project, matching: { $0.pathExtension == "jsonl" }) {
+                guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]),
+                      info.isRegularFile == true, info.isSymbolicLink != true,
+                      let modified = info.contentModificationDate, modified >= cutoff else { continue }
+                candidates.append((file, modified))
+            }
+        }
+        return try candidates.sorted { $0.1 > $1.1 }.prefix(16).compactMap { file, _ in
+            guard let tail = try TailActivity.read(file, provider: .claude), let updated = tail.updated else { return nil }
+            return SessionPreview(provider: .claude, key: file.deletingPathExtension().lastPathComponent,
+                                  project: Self.project(tail.cwd), title: tail.title, activity: tail.activity,
+                                  excerpt: tail.excerpt, updated: updated, status: tail.status(at: now))
+        }
+    }
+
+    private func antigravity(cutoff: Date, now: Date) throws -> [SessionPreview] {
+        let roots = environment["ANTIGRAVITY_DATA_DIR"]?.isEmpty == false
+            ? [directory("ANTIGRAVITY_DATA_DIR", fallback: ".gemini/antigravity")]
+            : [".gemini/antigravity", ".gemini/antigravity-cli", ".config/antigravity"].map { home.appending(path: $0) }
+        let paths = Set(roots.map { root in
+            let base = root.lastPathComponent == "conversations" ? root.deletingLastPathComponent() : root
+            return base.appending(path: "conversation_summaries.db")
+        })
+        var previews: [SessionPreview] = []
+        for file in paths {
+            guard let db = PreviewDatabase(file) else { continue }
+            previews += try db.rows("""
+                SELECT conversation_id, substr(title, 1, 200), substr(preview, 1, 300),
+                    last_modified_time, workspace_uris, status, not_fully_idle
+                FROM conversation_summaries WHERE COALESCE(killed, 0) = 0 AND COALESCE(nesting_depth, 0) = 0
+                ORDER BY last_modified_time DESC LIMIT 12
+                """) { row in
+                    guard let key = row.text(0), let updated = Self.date(row.text(3)), updated >= cutoff else { return nil }
+                    let title = Self.preview(row.text(1), limit: 90)
+                    let excerpt = Self.preview(row.text(2))
+                    let uris = row.text(4).flatMap { try? JSONDecoder().decode([String].self, from: Data($0.utf8)) }
+                    let project = uris?.first.flatMap(URL.init(string:))?.lastPathComponent
+                    let fresh = now.timeIntervalSince(updated) < 300
+                    let status: SessionStatus = fresh && row.text(5) == "CASCADE_RUN_STATUS_RUNNING" ? .running
+                        : fresh && row.number(6) > 0 ? .updating : .recent
+                    return SessionPreview(provider: .antigravity, key: key, project: project, title: title, activity: nil,
+                                          excerpt: excerpt == title ? nil : excerpt, updated: updated, status: status)
+                } ?? []
+        }
+        return previews
+    }
+
+    static func date(_ value: String?) -> Date? {
+        guard let value else { return nil }
+        let timestamp = value.replacingOccurrences(of: " ", with: "T")
+        return (try? Date(timestamp, strategy: .iso8601.time(includingFractionalSeconds: true)))
+            ?? (try? Date(timestamp, strategy: .iso8601))
+    }
+
+    static func project(_ path: String?) -> String? {
+        guard let path, !path.isEmpty else { return nil }
+        return URL(fileURLWithPath: path).lastPathComponent
+    }
+
+    static func preview(_ text: String?, limit: Int = 180) -> String? {
+        guard let text else { return nil }
+        let snippet = text.prefix(400).split(whereSeparator: \.isWhitespace).joined(separator: " ")
+        guard !snippet.isEmpty else { return nil }
+        return snippet.count > limit ? String(snippet.prefix(limit)).trimmingCharacters(in: .whitespaces) + "…" : snippet
+    }
+
+    static func toolLabel(_ name: String?) -> String? {
+        guard let name, !name.isEmpty else { return nil }
+        return switch name.lowercased() {
+        case "bash", "shell", "exec_command": "Terminal command"
+        case "read", "read_file": "Read file"
+        case "edit", "write", "apply_patch", "multiedit": "Edit files"
+        case "grep", "glob", "search", "search_query": "Search"
+        default: "Tool · \(String(name.prefix(45)))"
+        }
+    }
+
+    private static func milliseconds(_ date: Date) -> Int64 { Int64(date.timeIntervalSince1970 * 1000) }
+}
+
+private struct PreviewRow {
+    let statement: OpaquePointer
+
+    func text(_ index: Int32) -> String? {
+        sqlite3_column_text(statement, index).map { String(cString: $0) }
+    }
+
+    func number(_ index: Int32) -> Double { sqlite3_column_double(statement, index) }
+    func date(_ index: Int32) -> Date? {
+        let value = number(index)
+        guard value > 0 else { return nil }
+        return Date(timeIntervalSince1970: value / 1000)
+    }
+}
+
+/// A short read-only connection for session summary queries.
+private final class PreviewDatabase {
+    let handle: OpaquePointer
+
+    init?(_ file: URL) {
+        let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey])
+        guard info?.isRegularFile == true, info?.isSymbolicLink != true else { return nil }
+        var db: OpaquePointer?
+        guard sqlite3_open_v2(file.path, &db, SQLITE_OPEN_READONLY, nil) == SQLITE_OK, let db else {
+            sqlite3_close(db)
+            return nil
+        }
+        handle = db
+        sqlite3_busy_timeout(handle, 100)
+        sqlite3_exec(handle, "PRAGMA trusted_schema = OFF", nil, nil, nil)
+    }
+
+    deinit { sqlite3_close(handle) }
+
+    func columns(_ table: String) -> Set<String> {
+        Set((try? rows("PRAGMA table_info(\(table))") { $0.text(1) }) ?? [])
+    }
+
+    func rows<Value>(_ query: String, decode: (PreviewRow) throws -> Value?) throws -> [Value]? {
+        var statement: OpaquePointer?
+        guard sqlite3_prepare_v2(handle, query, -1, &statement, nil) == SQLITE_OK, let statement else { return nil }
+        defer { sqlite3_finalize(statement) }
+        var result: [Value] = []
+        while true {
+            try Task.checkCancellation()
+            switch sqlite3_step(statement) {
+            case SQLITE_ROW:
+                if let value = try decode(PreviewRow(statement: statement)) { result.append(value) }
+            case SQLITE_DONE: return result
+            default: return nil
+            }
+        }
+    }
+}

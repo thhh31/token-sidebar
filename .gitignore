@@ -1,0 +1,39 @@
+# macOS, SwiftPM and Xcode
+.DS_Store
+.build/
+.swiftpm/
+DerivedData/
+xcuserdata/
+*.xcuserstate
+*.app/
+*.dSYM/
+*.xcarchive/
+*.dmg
+*.pkg
+*.zip
+__pycache__/
+
+# Local credentials, signing files and diagnostic data
+.env
+.env.*
+!.env.example
+*.p12
+*.p8
+*.pem
+*.key
+*.mobileprovision
+*.provisionprofile
+*.log
+*.jsonl
+*.jsonl.zst
+*.db
+*.db-*
+*.sqlite
+*.sqlite-*
+
+# Drafts and third-party design references
+/IMPLEMENTATION_PLAN.md
+/docs/reference/
+
+# Local-only marketing artwork
+/docs/mockups/local/
