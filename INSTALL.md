@@ -14,7 +14,7 @@ A ZIP containing the same app is also available on the [latest release page](htt
 shasum -a 256 ~/Downloads/TokenSidebar-macOS-universal.dmg
 ```
 
-The prebuilt app is ad hoc signed and has not been notarized. macOS may block the first launch. If you have verified the download and trust its source, Apple's [instructions for opening an unnotarized app](https://support.apple.com/en-us/102445) explain how to approve this specific app in Privacy & Security.
+Release v1.0.0 is ad hoc signed and has not been notarized. Check the release notes for the signing status of other versions. If macOS blocks an unnotarized release and you have verified the download and trust its source, Apple's [instructions for opening an unnotarized app](https://support.apple.com/en-us/102445) explain how to approve this specific app in Privacy & Security.
 
 To update, quit Token Sidebar and replace the old app with the newest download.
 

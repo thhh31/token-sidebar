@@ -3,12 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 usage() {
-    echo "Usage: ./build.sh [build|run|release|test|test-window|test-history]"
+    echo "Usage: ./build.sh [build|run|release|release-notarized|test|test-window|test-history]"
 }
 if (( $# > 1 )); then usage >&2; exit 64; fi
 command=${1:-build}
 case "$command" in
-    build|run|release|test|test-window|test-history) ;;
+    build|run|release|release-notarized|test|test-window|test-history) ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 64 ;;
 esac
@@ -18,6 +18,50 @@ if [[ $(uname -s) != Darwin ]]; then
 fi
 
 mkdir -p .build
+release_directory=.build/release
+if [[ $command == release-notarized ]]; then
+    requested_identity="${TOKEN_SIDEBAR_SIGN_IDENTITY:?Set TOKEN_SIDEBAR_SIGN_IDENTITY to a Developer ID Application identity}"
+    notary_profile="${TOKEN_SIDEBAR_NOTARY_PROFILE:?Set TOKEN_SIDEBAR_NOTARY_PROFILE to your notarytool keychain profile}"
+    identity_args=(-v -p codesigning)
+    signing_args=(--timestamp)
+    notary_args=(--keychain-profile "$notary_profile")
+    if [[ -n ${TOKEN_SIDEBAR_SIGNING_KEYCHAIN:-} ]]; then
+        identity_args+=("$TOKEN_SIDEBAR_SIGNING_KEYCHAIN")
+        signing_args+=(--keychain "$TOKEN_SIDEBAR_SIGNING_KEYCHAIN")
+        notary_args+=(--keychain "$TOKEN_SIDEBAR_SIGNING_KEYCHAIN")
+    fi
+    identity=$(security find-identity "${identity_args[@]}" | awk -v requested="$requested_identity" '
+        /"Developer ID Application: / && (toupper($2) == toupper(requested) || index($0, "\"" requested "\"")) { print $2 }
+    ')
+    if [[ ! $identity =~ ^[[:xdigit:]]{40}$ ]]; then
+        echo "Select one valid Developer ID Application identity with its private key (security find-identity -v -p codesigning)." >&2
+        exit 1
+    fi
+    signing_args+=(--sign "$identity")
+    release_directory=.build/release-notarized
+    notary_logs="$(mktemp -d .build/notarization.XXXXXXXX)"
+
+    notarize_file() {
+        local archive="$1" label="$2"
+        local response="$notary_logs/$label-submission.json" result=0 status submission_id log
+        echo "Submitting $(basename "$archive") to Apple. Logs: $notary_logs"
+        xcrun notarytool submit "$archive" "${notary_args[@]}" --wait --timeout 45m \
+            --output-format json > "$response" || result=$?
+        cat "$response"
+        status=$(plutil -extract status raw -o - "$response" 2>/dev/null || true)
+        if [[ $status == Accepted || $status == Invalid || $status == Rejected ]]; then
+            submission_id=$(plutil -extract id raw -o - "$response")
+            log="$notary_logs/$label-log.json"
+            xcrun notarytool log "$submission_id" "$log" "${notary_args[@]}"
+            cat "$log"
+        fi
+        if [[ $status != Accepted || $result -ne 0 ]]; then
+            echo "Notarization did not succeed. See $response" >&2
+            return 1
+        fi
+    }
+fi
+
 toolchain="$(cd "$(dirname "$(xcrun --find swiftc)")/.." && pwd -P)"
 flags=(-parse-as-library -swift-version 6)
 tests=(test --disable-xctest)
@@ -92,7 +136,7 @@ fi
 
 # Assemble and verify a fresh bundle before replacing an older local build.
 app="Token Sidebar.app"
-if [[ $command != release && ( -e "$app" || -L "$app" ) ]]; then
+if [[ $command != release* && ( -e "$app" || -L "$app" ) ]]; then
     expected="$(plutil -extract CFBundleIdentifier raw Info.plist)"
     if [[ -L "$app" || ! -f "$app/Contents/MacOS/TokenSidebar" ||
           "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" != "$expected" ]]; then
@@ -110,7 +154,7 @@ cleanup_bundle() {
 trap cleanup_bundle EXIT
 contents="$stage/$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/Notices" .build/AppIcon.iconset
-if [[ $command == release ]]; then
+if [[ $command == release* ]]; then
     # Compile both supported architectures against the same deployment target.
     for architecture in arm64 x86_64; do
         xcrun swiftc "${flags[@]}" -target "$architecture-apple-macosx$target" \
@@ -129,10 +173,22 @@ cp LICENSE "$contents/Resources/"
 cp Notices/T3Code.txt Notices/BrandMarks.md "$contents/Resources/Notices/"
 ditto Sources/Assets "$contents/Resources/Assets"
 cp Info.plist "$contents/"
-codesign --force --sign - "$stage/$app"
+if [[ $command == release-notarized ]]; then
+    codesign --force --options runtime "${signing_args[@]}" "$stage/$app"
+    codesign --verify --strict "$stage/$app"
+    # ZIP files cannot carry a ticket. Notarize, then staple the app itself
+    # before packaging it for either distribution format.
+    ditto -c -k --sequesterRsrc --keepParent "$stage/$app" "$stage/notary-app.zip"
+    notarize_file "$stage/notary-app.zip" app
+    xcrun stapler staple "$stage/$app"
+    xcrun stapler validate "$stage/$app"
+    syspolicy_check distribution "$stage/$app"
+else
+    codesign --force --sign - "$stage/$app"
+fi
 codesign --verify --strict "$stage/$app"
 
-if [[ $command == release ]]; then
+if [[ $command == release* ]]; then
     # Produce the Finder-ready disk image and agent-friendly ZIP from the same
     # verified bundle. The local working app is left available for development.
     package="$stage/release"
@@ -146,11 +202,23 @@ if [[ $command == release ]]; then
     codesign --verify --strict "$stage/zip-check/$app"
     xcrun lipo "$stage/zip-check/$app/Contents/MacOS/TokenSidebar" -verify_arch arm64 x86_64
     diff -r "$stage/$app" "$stage/zip-check/$app"
+    if [[ $command == release-notarized ]]; then
+        xcrun stapler validate "$stage/zip-check/$app"
+    fi
 
     ditto "$stage/$app" "$stage/disk-image/$app"
     ln -s /Applications "$stage/disk-image/Applications"
     hdiutil create -volname "Token Sidebar" -srcfolder "$stage/disk-image" \
         -fs HFS+ -format UDZO -imagekey zlib-level=9 "$package/$dmg_name"
+    if [[ $command == release-notarized ]]; then
+        identifier="$(plutil -extract CFBundleIdentifier raw Info.plist).dmg"
+        codesign --force --identifier "$identifier" "${signing_args[@]}" "$package/$dmg_name"
+        notarize_file "$package/$dmg_name" dmg
+        xcrun stapler staple "$package/$dmg_name"
+        xcrun stapler validate "$package/$dmg_name"
+        codesign --verify --strict "$package/$dmg_name"
+        spctl --assess --type open --context context:primary-signature --verbose=4 "$package/$dmg_name"
+    fi
     hdiutil verify "$package/$dmg_name"
 
     (
@@ -159,11 +227,11 @@ if [[ $command == release ]]; then
         shasum -a 256 -c SHA256SUMS.txt
     )
 
-    mkdir -p .build/release
+    mkdir -p "$release_directory"
     for asset in "$dmg_name" "$zip_name" SHA256SUMS.txt; do
-        mv -f "$package/$asset" ".build/release/$asset"
+        mv -f "$package/$asset" "$release_directory/$asset"
     done
-    echo "Built universal release in .build/release"
+    echo "Built universal release in $release_directory"
     exit 0
 fi
 

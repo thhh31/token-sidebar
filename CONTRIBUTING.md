@@ -11,6 +11,7 @@ Use a Swift 6 toolchain and the macOS SDK. Open `Package.swift` in Xcode for edi
 | `./build.sh test` | Runs the Swift Testing suite, including temporary CLI programs, synthetic session databases, provider selection, timers and pointer geometry. |
 | `./build.sh` | Builds the optimized menu bar app, generates its icon, includes the licenses and verifies its ad hoc signature. |
 | `./build.sh release` | Builds a universal app for Apple silicon and Intel, then packages and verifies a DMG, ZIP and SHA-256 checksum file in `.build/release/`. |
+| `./build.sh release-notarized` | Signs the universal release with Developer ID, notarizes it, and writes the verified downloads to `.build/release-notarized/`. Requires Apple signing and notarization credentials. |
 | `./build.sh test-window` | Opens a temporary panel to check focus, hit regions, settings, pinning and collapse. Keep the desktop unlocked, the right edge clear and the pointer away from it. |
 | `./build.sh test-history` | Exercises the older spending readers separately. An optional Homebrew `zstd` installation adds a compressed fixture. |
 | `./build.sh run` | Builds and launches the app with your normal preferences and CLI environment. This can contact providers. |
@@ -38,4 +39,31 @@ Token Sidebar uses quota normalization derived from [T3 Code](https://github.com
 
 ## Publish a release
 
-Update the version in `Info.plist`, run the offline tests, and build the release archives with `./build.sh release`. The [release workflow](.github/workflows/release.yml) builds and publishes the assets when a matching version tag (for example, `v1.0.0`) is pushed to GitHub. The build is ad hoc signed and does not include Apple notarization.
+Update the version in `Info.plist` and run the offline tests. The [release workflow](.github/workflows/release.yml) builds and publishes the assets when a matching version tag is pushed to GitHub. By default, it produces the ad hoc signed `./build.sh release` archives.
+
+### Developer ID signing and notarization
+
+An active [Apple Developer Program membership](https://developer.apple.com/programs/) and a [Developer ID Application certificate](https://developer.apple.com/help/account/certificates/create-developer-id-certificates/) with its private key are required.
+
+For a local notarized build, install the signing identity in your keychain and store your notarization credentials interactively with Apple's `notarytool`. You can use an Apple ID with an [app-specific password](https://support.apple.com/en-us/102654) or an App Store Connect API key.
+
+```sh
+security find-identity -v -p codesigning
+xcrun notarytool store-credentials token-sidebar --apple-id YOUR_APPLE_ID --team-id YOUR_TEAM_ID
+TOKEN_SIDEBAR_SIGN_IDENTITY="Developer ID Application: YOUR_NAME (YOUR_TEAM_ID)" \
+TOKEN_SIDEBAR_NOTARY_PROFILE=token-sidebar ./build.sh release-notarized
+```
+
+The build requires a valid identity and an accepted notarization submission for both the app and DMG. It attaches and validates Apple's tickets before calculating the final checksums. Submission responses and logs are stored in `.build/notarization.*/` for diagnosis.
+
+To enable notarized GitHub releases, set the repository Actions variable `TOKEN_SIDEBAR_RELEASE_SIGNING` to `developer-id`. Configure these Actions secrets before pushing a new version tag.
+
+| Secret | Value |
+| --- | --- |
+| `MACOS_DEVELOPER_ID_P12_BASE64` | Base64-encoded password-protected `.p12` export of the Developer ID Application certificate and private key. |
+| `MACOS_DEVELOPER_ID_P12_PASSWORD` | Password for the `.p12` export. |
+| `MACOS_NOTARY_API_KEY` | Full contents of an App Store Connect team API private key (`.p8`) authorized for notarization. |
+| `MACOS_NOTARY_KEY_ID` | App Store Connect API key ID. |
+| `MACOS_NOTARY_ISSUER_ID` | App Store Connect team API issuer ID. |
+
+Keep the private keys in the keychain or GitHub Actions secrets. See [GitHub's signing setup guide](https://docs.github.com/en/actions/how-tos/deploy/deploy-to-third-party-platforms/sign-xcode-applications) and [Apple's notarization workflow](https://developer.apple.com/documentation/security/customizing-the-notarization-workflow). The release workflow imports the credentials into a temporary keychain and publishes only after the signed artifacts pass verification. A failure in Developer ID mode stops the release.

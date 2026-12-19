@@ -15,9 +15,14 @@ concurrency:
 jobs:
   publish:
     runs-on: macos-26
-    timeout-minutes: 20
+    timeout-minutes: 120
     permissions:
       contents: write
+    defaults:
+      run:
+        shell: bash
+    env:
+      RELEASE_SIGNING: ${{ vars.TOKEN_SIDEBAR_RELEASE_SIGNING || 'adhoc' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -35,21 +40,72 @@ jobs:
           ./build.sh test
           ./build.sh test-history
 
+      - name: Configure Developer ID signing
+        if: env.RELEASE_SIGNING == 'developer-id'
+        env:
+          CERTIFICATE_BASE64: ${{ secrets.MACOS_DEVELOPER_ID_P12_BASE64 }}
+          CERTIFICATE_PASSWORD: ${{ secrets.MACOS_DEVELOPER_ID_P12_PASSWORD }}
+          NOTARY_API_KEY: ${{ secrets.MACOS_NOTARY_API_KEY }}
+          NOTARY_KEY_ID: ${{ secrets.MACOS_NOTARY_KEY_ID }}
+          NOTARY_ISSUER_ID: ${{ secrets.MACOS_NOTARY_ISSUER_ID }}
+        run: |
+          : "${CERTIFICATE_BASE64:?Missing MACOS_DEVELOPER_ID_P12_BASE64 secret}"
+          : "${CERTIFICATE_PASSWORD:?Missing MACOS_DEVELOPER_ID_P12_PASSWORD secret}"
+          : "${NOTARY_API_KEY:?Missing MACOS_NOTARY_API_KEY secret}"
+          : "${NOTARY_KEY_ID:?Missing MACOS_NOTARY_KEY_ID secret}"
+          : "${NOTARY_ISSUER_ID:?Missing MACOS_NOTARY_ISSUER_ID secret}"
+          umask 077
+          certificate="$RUNNER_TEMP/token-sidebar-signing.p12"
+          api_key="$RUNNER_TEMP/token-sidebar-notary.p8"
+          keychain="$RUNNER_TEMP/token-sidebar-signing.keychain-db"
+          trap 'rm -f "$certificate" "$api_key"' EXIT
+          printf '%s' "$CERTIFICATE_BASE64" | base64 --decode > "$certificate"
+          printf '%s\n' "$NOTARY_API_KEY" > "$api_key"
+          keychain_password=$(openssl rand -hex 32)
+          echo "::add-mask::$keychain_password"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 7200 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain"
+          security import "$certificate" -P "$CERTIFICATE_PASSWORD" -T /usr/bin/codesign \
+            -t cert -f pkcs12 -k "$keychain"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$keychain_password" "$keychain" >/dev/null
+          identity=$(security find-identity -v -p codesigning "$keychain" | awk '/"Developer ID Application: / { print $2 }')
+          if [[ ! $identity =~ ^[[:xdigit:]]{40}$ ]]; then
+            echo 'The certificate export must contain one valid Developer ID Application identity.' >&2
+            exit 1
+          fi
+          xcrun notarytool store-credentials token-sidebar --key "$api_key" --key-id "$NOTARY_KEY_ID" \
+            --issuer "$NOTARY_ISSUER_ID" --keychain "$keychain"
+          {
+            printf 'TOKEN_SIDEBAR_SIGN_IDENTITY=%s\n' "$identity"
+            printf 'TOKEN_SIDEBAR_SIGNING_KEYCHAIN=%s\n' "$keychain"
+            echo 'TOKEN_SIDEBAR_NOTARY_PROFILE=token-sidebar'
+          } >> "$GITHUB_ENV"
+
       - name: Build and verify universal release
         run: |
-          ./build.sh release
-          cd .build/release
-          shasum -a 256 -c SHA256SUMS.txt
+          case "$RELEASE_SIGNING" in
+            adhoc) target=release ;;
+            developer-id) target=release-notarized ;;
+            *) echo "Unknown release signing mode: $RELEASE_SIGNING" >&2; exit 1 ;;
+          esac
+          ./build.sh "$target"
+          echo "RELEASE_DIRECTORY=.build/$target" >> "$GITHUB_ENV"
+          (cd ".build/$target" && shasum -a 256 -c SHA256SUMS.txt)
+
+      - name: Remove signing credentials
+        if: always() && env.RELEASE_SIGNING == 'developer-id'
+        run: |
+          keychain="$RUNNER_TEMP/token-sidebar-signing.keychain-db"
+          if [[ -f "$keychain" ]]; then security delete-keychain "$keychain"; fi
 
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
-            .build/release/TokenSidebar-macOS-universal.dmg \
-            .build/release/TokenSidebar-macOS-universal.zip \
-            .build/release/SHA256SUMS.txt \
-            --verify-tag --title "Token Sidebar ${GITHUB_REF_NAME#v}" --notes-file - <<'NOTES'
+          notes="$RUNNER_TEMP/token-sidebar-release-notes.md"
+          cat > "$notes" <<'NOTES'
           ## Install
 
           - **DMG:** Open the disk image, drag Token Sidebar to Applications, then launch it.
@@ -57,8 +113,26 @@ jobs:
           - **SHA256SUMS.txt:** SHA-256 digests of both downloads.
 
           Supports macOS 14+ on Apple silicon and Intel. No Swift compiler or Command Line Tools are needed for the prebuilt app.
+          NOTES
+
+          if [[ $RELEASE_SIGNING == developer-id ]]; then
+            cat >> "$notes" <<'NOTES'
+
+          The app and DMG are Developer ID signed and notarized by Apple, with their notarization tickets attached.
+          NOTES
+          else
+            cat >> "$notes" <<'NOTES'
 
           This app is ad hoc signed and has not been notarized. macOS may ask you to approve it on the first launch. See [Apple's guidance](https://support.apple.com/en-us/102445) and the [installation guide](https://github.com/thhh31/token-sidebar/blob/main/INSTALL.md).
+          NOTES
+          fi
+
+          cat >> "$notes" <<'NOTES'
 
           Sign in to the provider CLIs you want to monitor for live limits and sessions.
           NOTES
+          gh release create "$GITHUB_REF_NAME" \
+            "$RELEASE_DIRECTORY/TokenSidebar-macOS-universal.dmg" \
+            "$RELEASE_DIRECTORY/TokenSidebar-macOS-universal.zip" \
+            "$RELEASE_DIRECTORY/SHA256SUMS.txt" \
+            --verify-tag --title "Token Sidebar ${GITHUB_REF_NAME#v}" --notes-file "$notes"
