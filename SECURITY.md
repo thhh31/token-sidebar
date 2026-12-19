@@ -13,4 +13,4 @@ Fixes target the current `main` branch. The project does not maintain older rele
 - Token Sidebar runs as your macOS user. The [quota reader](Sources/QuotaCLI.swift) launches local executables and inherits the app environment. Only use CLI installations and search paths you trust.
 - Provider switches control both quota checks and local session previews. Hiding the sidebar leaves background checks enabled. Quit the app to stop them all.
 - The [Sessions tab](Sources/SessionViews.swift) can expose project names, titles and excerpts on screen. Close it before sharing your screen. See [the data sources](docs/USAGE.md#privacy-and-local-data) for the files involved.
-- The build script creates an ad hoc signed local app. The repository does not require developer certificates, API keys or provider sign-ins to build and test.
+- Source builds and downloadable releases are ad hoc signed. Releases are unnotarized and include SHA-256 checksums. The repository does not require developer certificates, API keys or provider sign-ins to build and test.

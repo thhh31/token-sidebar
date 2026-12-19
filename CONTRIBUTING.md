@@ -10,6 +10,7 @@ Use a Swift 6 toolchain and the macOS SDK. Open `Package.swift` in Xcode for edi
 | --- | --- |
 | `./build.sh test` | Runs the Swift Testing suite, including temporary CLI programs, synthetic session databases, provider selection, timers and pointer geometry. |
 | `./build.sh` | Builds the optimized menu bar app, generates its icon, includes the licenses and verifies its ad hoc signature. |
+| `./build.sh release` | Builds a universal app for Apple silicon and Intel, then packages and verifies a DMG, ZIP and SHA-256 checksum file in `.build/release/`. |
 | `./build.sh test-window` | Opens a temporary panel to check focus, hit regions, settings, pinning and collapse. Keep the desktop unlocked, the right edge clear and the pointer away from it. |
 | `./build.sh test-history` | Exercises the older spending readers separately. An optional Homebrew `zstd` installation adds a compressed fixture. |
 | `./build.sh run` | Builds and launches the app with your normal preferences and CLI environment. This can contact providers. |
@@ -34,3 +35,7 @@ Use invented IDs, paths and messages in fixtures. Never paste a full CLI respons
 Keep third-party notices with their sources. Contributions are under the [MIT license](LICENSE).
 
 Token Sidebar uses quota normalization derived from [T3 Code](https://github.com/pingdotgg/t3code) under its [MIT notice](Notices/T3Code.txt). The separate history tests use [LiteLLM pricing data](Notices/LiteLLM.txt) and optionally [Zstandard](Notices/Zstandard.txt). Neither ships in the app. Provider names and marks belong to their respective owners.
+
+## Publish a release
+
+Update the version in `Info.plist`, run the offline tests, and build the release archives with `./build.sh release`. The [release workflow](.github/workflows/release.yml) builds and publishes the assets when a matching version tag (for example, `v1.0.0`) is pushed to GitHub. The build is ad hoc signed and does not include Apple notarization.

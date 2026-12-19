@@ -3,12 +3,12 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 usage() {
-    echo "Usage: ./build.sh [build|run|test|test-window|test-history]"
+    echo "Usage: ./build.sh [build|run|release|test|test-window|test-history]"
 }
 if (( $# > 1 )); then usage >&2; exit 64; fi
 command=${1:-build}
 case "$command" in
-    build|run|test|test-window|test-history) ;;
+    build|run|release|test|test-window|test-history) ;;
     -h|--help) usage; exit 0 ;;
     *) usage >&2; exit 64 ;;
 esac
@@ -79,20 +79,20 @@ if [[ $command == test-history ]]; then
 fi
 
 target="$(plutil -extract LSMinimumSystemVersion raw Info.plist)"
-flags+=(-target "$(uname -m)-apple-macosx$target")
+host_flags=("${flags[@]}" -target "$(uname -m)-apple-macosx$target")
 if [[ $command == test-window ]]; then
     sources=()
     for source in Sources/*.swift; do
         if [[ $source != Sources/App.swift ]]; then sources+=("$source"); fi
     done
     ditto Sources/Assets .build/Assets
-    xcrun swiftc "${flags[@]}" "${sources[@]}" Tests/WindowChecks.swift -o .build/WindowChecks
+    xcrun swiftc "${host_flags[@]}" "${sources[@]}" Tests/WindowChecks.swift -o .build/WindowChecks
     exec .build/WindowChecks
 fi
 
 # Assemble and verify a fresh bundle before replacing an older local build.
 app="Token Sidebar.app"
-if [[ -e "$app" || -L "$app" ]]; then
+if [[ $command != release && ( -e "$app" || -L "$app" ) ]]; then
     expected="$(plutil -extract CFBundleIdentifier raw Info.plist)"
     if [[ -L "$app" || ! -f "$app/Contents/MacOS/TokenSidebar" ||
           "$(plutil -extract CFBundleIdentifier raw "$app/Contents/Info.plist")" != "$expected" ]]; then
@@ -110,8 +110,19 @@ cleanup_bundle() {
 trap cleanup_bundle EXIT
 contents="$stage/$app/Contents"
 mkdir -p "$contents/MacOS" "$contents/Resources/Notices" .build/AppIcon.iconset
-xcrun swiftc "${flags[@]}" -O -whole-module-optimization Sources/*.swift -o "$contents/MacOS/TokenSidebar"
-xcrun swiftc "${flags[@]}" Tools/Icon.swift -o .build/MakeIcon
+if [[ $command == release ]]; then
+    # Compile both supported architectures against the same deployment target.
+    for architecture in arm64 x86_64; do
+        xcrun swiftc "${flags[@]}" -target "$architecture-apple-macosx$target" \
+            -O -whole-module-optimization Sources/*.swift -o "$stage/TokenSidebar-$architecture"
+    done
+    xcrun lipo -create "$stage/TokenSidebar-arm64" "$stage/TokenSidebar-x86_64" \
+        -output "$contents/MacOS/TokenSidebar"
+    xcrun lipo "$contents/MacOS/TokenSidebar" -verify_arch arm64 x86_64
+else
+    xcrun swiftc "${host_flags[@]}" -O -whole-module-optimization Sources/*.swift -o "$contents/MacOS/TokenSidebar"
+fi
+xcrun swiftc "${host_flags[@]}" Tools/Icon.swift -o .build/MakeIcon
 .build/MakeIcon
 iconutil -c icns .build/AppIcon.iconset -o "$contents/Resources/AppIcon.icns"
 cp LICENSE "$contents/Resources/"
@@ -120,6 +131,41 @@ ditto Sources/Assets "$contents/Resources/Assets"
 cp Info.plist "$contents/"
 codesign --force --sign - "$stage/$app"
 codesign --verify --strict "$stage/$app"
+
+if [[ $command == release ]]; then
+    # Produce the Finder-ready disk image and agent-friendly ZIP from the same
+    # verified bundle. The local working app is left available for development.
+    package="$stage/release"
+    zip_name="TokenSidebar-macOS-universal.zip"
+    dmg_name="TokenSidebar-macOS-universal.dmg"
+    mkdir -p "$package" "$stage/disk-image" "$stage/zip-check"
+
+    ditto -c -k --sequesterRsrc --keepParent "$stage/$app" "$package/$zip_name"
+    unzip -tq "$package/$zip_name"
+    ditto -x -k "$package/$zip_name" "$stage/zip-check"
+    codesign --verify --strict "$stage/zip-check/$app"
+    xcrun lipo "$stage/zip-check/$app/Contents/MacOS/TokenSidebar" -verify_arch arm64 x86_64
+    diff -r "$stage/$app" "$stage/zip-check/$app"
+
+    ditto "$stage/$app" "$stage/disk-image/$app"
+    ln -s /Applications "$stage/disk-image/Applications"
+    hdiutil create -volname "Token Sidebar" -srcfolder "$stage/disk-image" \
+        -fs HFS+ -format UDZO -imagekey zlib-level=9 "$package/$dmg_name"
+    hdiutil verify "$package/$dmg_name"
+
+    (
+        cd "$package"
+        shasum -a 256 "$dmg_name" "$zip_name" > SHA256SUMS.txt
+        shasum -a 256 -c SHA256SUMS.txt
+    )
+
+    mkdir -p .build/release
+    for asset in "$dmg_name" "$zip_name" SHA256SUMS.txt; do
+        mv -f "$package/$asset" ".build/release/$asset"
+    done
+    echo "Built universal release in .build/release"
+    exit 0
+fi
 
 if [[ -d "$app" ]]; then mv "$app" "$stage/previous.app"; fi
 mv "$stage/$app" "$app"
