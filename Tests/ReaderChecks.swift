@@ -16,7 +16,7 @@ import CZstd
         let home = URL.temporaryDirectory.appending(path: UUID().uuidString)
         let locations = Locations(home: home, env: [:])
         defer { try? FileManager.default.removeItem(at: home) }
-        for provider in Provider.allCases {
+        for provider in Provider.defaultVisible {
             for root in locations.roots(provider) {
                 try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
             }
@@ -79,7 +79,7 @@ import CZstd
         let rects = Pointer.regions(stage: .strip, selected: .antigravity)
         assert(rects.contains { $0.0 == .ring(.antigravity) && $0.1.midY == Layout.canvas.height/2 - 98 })
         let first = try await reader.scan(.today, now: now, calendar: calendar)
-        let live = Snapshot(rows: Provider.allCases.map { first.providers[$0]!.usage })
+        let live = Snapshot(rows: Provider.defaultVisible.map { first.providers[$0]!.usage })
         assert(live.rows.map(\.tokens) == [130 + archivedTokens,22,21])
         assert(live[.codex].spent == Decimal(string: "0.001478")! * Decimal(1 + archivedTokens / 130))
         assert(live[.antigravity].tokens == 21)

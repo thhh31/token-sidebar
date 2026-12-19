@@ -99,3 +99,58 @@ private func createDatabase(_ url: URL, sql: String) throws {
     #expect(rows.compactMap(\.excerpt) == ["Local preview"])
     #expect(rows.first?.activity == "Replied")
 }
+
+@Test func additionalProviderSessionReaders() throws {
+    let fm = FileManager.default
+    let home = URL.temporaryDirectory.appending(path: UUID().uuidString)
+    defer { try? fm.removeItem(at: home) }
+    let now = Date(timeIntervalSince1970: 1_800_000_000)
+    let ts = now.ISO8601Format()
+
+    // OpenCode SQLite session_v2
+    let ocDir = home.appending(path: ".local/share/opencode")
+    try fm.createDirectory(at: ocDir, withIntermediateDirectories: true)
+    let ms = Int64(now.timeIntervalSince1970 * 1000)
+    try createDatabase(ocDir.appending(path: "opencode.db"), sql: """
+        CREATE TABLE session_v2 (id TEXT, parent_id TEXT, directory TEXT, title TEXT, time_updated INTEGER, time_busy INTEGER, time_idle INTEGER, time_archived INTEGER);
+        INSERT INTO session_v2 VALUES
+            ('s1', NULL, '/code/widget', 'Refactor bezel', \(ms), \(ms), \(ms - 5000), NULL),
+            ('s2', 's1', '/code/widget', 'Subagent task', \(ms), NULL, NULL, NULL),
+            ('s3', NULL, '/code/widget', 'Archived task', \(ms), NULL, NULL, \(ms));
+        """)
+
+    // Gemini CLI JSON chat
+    let gemDir = home.appending(path: ".gemini/tmp/abc123/chats")
+    try fm.createDirectory(at: gemDir, withIntermediateDirectories: true)
+    let gemFile = gemDir.appending(path: "session-1.json")
+    try Data("""
+        {"cwd":"/code/demo","title":"Fix build","lastUpdated":"\(ts)","messages":[{"role":"model","parts":[{"type":"thinking","text":"PRIVATE"},{"type":"text","text":"Updated Package.swift"}]}]}
+        """.utf8).write(to: gemFile)
+    try fm.setAttributes([.modificationDate: now], ofItemAtPath: gemFile.path)
+
+    // Copilot JSONL session
+    let copDir = home.appending(path: ".copilot/session-state")
+    try fm.createDirectory(at: copDir, withIntermediateDirectories: true)
+    let copFile = copDir.appending(path: "sess.jsonl")
+    try Data("""
+        {"type":"assistant","timestamp":"\(ts)","cwd":"/code/api","title":"Add tests","content":"All unit tests pass."}
+        """.utf8).write(to: copFile)
+    try fm.setAttributes([.modificationDate: now], ofItemAtPath: copFile.path)
+
+    // Amp JSON thread
+    let ampDir = home.appending(path: ".local/share/amp/threads")
+    try fm.createDirectory(at: ampDir, withIntermediateDirectories: true)
+    let ampFile = ampDir.appending(path: "T-1.json")
+    try Data("""
+        {"cwd":"/code/web","title":"Audit CSS","updatedAt":"\(ts)","messages":[{"role":"assistant","content":"Cleaned up layout rules."}]}
+        """.utf8).write(to: ampFile)
+    try fm.setAttributes([.modificationDate: now], ofItemAtPath: ampFile.path)
+
+    let history = SessionHistory(home: home, environment: [:])
+    let rows = try history.read(providers: [.opencode, .gemini, .copilot, .amp, .custom], now: now.addingTimeInterval(10))
+    #expect(rows.count == 4)
+    #expect(rows.first?.provider == .opencode && rows.first?.status == .running && rows.first?.project == "widget")
+    #expect(rows.contains { $0.provider == .gemini && $0.excerpt == "Updated Package.swift" })
+    #expect(rows.contains { $0.provider == .copilot && $0.project == "api" })
+    #expect(rows.contains { $0.provider == .amp && $0.title == "Audit CSS" })
+}

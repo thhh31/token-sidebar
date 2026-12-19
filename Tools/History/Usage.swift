@@ -50,7 +50,7 @@ extension Decimal {
 struct Snapshot {
     let rows: [Usage]
     subscript(_ model: Provider) -> Usage {
-        guard let index = Provider.allCases.firstIndex(of: model), rows.indices.contains(index) else { return Usage() }
+        guard let index = Provider.defaultVisible.firstIndex(of: model), rows.indices.contains(index) else { return Usage() }
         return rows[index]
     }
     var total: Usage { rows.reduce(Usage(), +) }

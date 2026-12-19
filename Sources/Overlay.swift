@@ -27,10 +27,10 @@ private final class TrackingHost<Content: View>: NSHostingView<Content> {
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
     // Separate enter/exit boundaries also work when another app owns keyboard focus.
-    func setRegions(_ rects: [CGRect]) {
+    func setRegions(_ rects: [CGRect], canvasHeight: CGFloat) {
         for region in regions { removeTrackingArea(region) }
         regions = rects.map { rect in
-            let local = isFlipped ? CGRect(x: rect.minX, y: Layout.canvas.height - rect.maxY,
+            let local = isFlipped ? CGRect(x: rect.minX, y: canvasHeight - rect.maxY,
                                            width: rect.width, height: rect.height) : rect
             var options: NSTrackingArea.Options = [.mouseEnteredAndExited, .mouseMoved, .activeAlways]
             if let window, rect.contains(window.mouseLocationOutsideOfEventStream) {
@@ -96,7 +96,14 @@ final class Overlay: NSObject {
         stage == .tab ? collapsedRefreshInterval : openRefreshInterval
     }
     var panelTab = PanelTab.sidebar
+    var customCommand: String {
+        didSet {
+            guard customCommand != oldValue else { return }
+            defaults.set(customCommand, forKey: QuotaCLI.customCommandKey)
+        }
+    }
 
+    private static let enabledProvidersKey = "enabledProviders"
     private static let hiddenProvidersKey = "hiddenProviders"
     private static let openRefreshIntervalKey = "openRefreshInterval"
     private static let collapsedRefreshIntervalKey = "collapsedRefreshInterval"
@@ -105,17 +112,25 @@ final class Overlay: NSObject {
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var keyboard = false
 
-    init(defaults: UserDefaults = .standard, readQuota: @escaping QuotaFeed.Reader = QuotaCLI.read) {
+    init(defaults: UserDefaults = .standard, readQuota: QuotaFeed.Reader? = nil) {
         self.defaults = defaults
-        let hidden = defaults.array(forKey: Self.hiddenProvidersKey) as? [Int] ?? []
-        visibleProviders = Provider.allCases.filter { !hidden.contains($0.rawValue) }
+        if let enabled = defaults.array(forKey: Self.enabledProvidersKey) as? [Int] {
+            visibleProviders = Provider.allCases.filter { enabled.contains($0.rawValue) }
+        } else {
+            let hidden = defaults.array(forKey: Self.hiddenProvidersKey) as? [Int] ?? []
+            visibleProviders = Provider.defaultVisible.filter { !hidden.contains($0.rawValue) }
+        }
+        customCommand = defaults.string(forKey: QuotaCLI.customCommandKey) ?? ""
         let previous = RefreshInterval(rawValue: defaults.integer(forKey: "refreshInterval"))
         openRefreshInterval = RefreshInterval(rawValue: defaults.integer(forKey: Self.openRefreshIntervalKey))
             ?? previous ?? .oneMinute
         let collapsed = RefreshInterval(rawValue: defaults.integer(forKey: Self.collapsedRefreshIntervalKey))
             ?? previous ?? .twoMinutes
         collapsedRefreshInterval = collapsed
-        feed = QuotaFeed(interval: collapsed.seconds, read: readQuota)
+        let reader: QuotaFeed.Reader = readQuota ?? { provider in
+            QuotaCLI.read(provider, customCommand: UserDefaults.standard.string(forKey: QuotaCLI.customCommandKey))
+        }
+        feed = QuotaFeed(interval: collapsed.seconds, read: reader)
         super.init()
     }
 
@@ -128,9 +143,11 @@ final class Overlay: NSObject {
             if pinned == model { pinned = nil }
             if selection == model { selection = nil }
         }
+        defaults.set(visibleProviders.map(\.rawValue), forKey: Self.enabledProvidersKey)
         defaults.set(Provider.allCases.filter { !visibleProviders.contains($0) }.map(\.rawValue),
                      forKey: Self.hiddenProvidersKey)
         feed.setProviders(visibleProviders)
+        position()
         updateRegions()
     }
 
@@ -171,7 +188,9 @@ final class Overlay: NSObject {
 
     private func updateRegions() {
         let host = panel.contentView as? TrackingHost<SidebarSurface>
-        host?.setRegions(Pointer.regions(stage: stage, selected: selection, providers: visibleProviders).map { $0.1 })
+        let canvas = Layout.canvas(for: visibleProviders.count)
+        host?.setRegions(Pointer.regions(stage: stage, selected: selection, providers: visibleProviders).map { $0.1 },
+                         canvasHeight: canvas.height)
     }
 
     @objc private func refresh() {
@@ -182,9 +201,10 @@ final class Overlay: NSObject {
     private func position() {
         guard let screen = NSScreen.screens.first else { return }
         let frame = screen.visibleFrame
+        let canvas = Layout.canvas(for: visibleProviders.count)
         let mid = frame.midY.rounded()
-        let rect = CGRect(x: frame.maxX - Layout.canvas.width, y: mid - Layout.canvas.height / 2,
-                          width: Layout.canvas.width, height: Layout.canvas.height)
+        let rect = CGRect(x: frame.maxX - canvas.width, y: mid - canvas.height / 2,
+                          width: canvas.width, height: canvas.height)
         panel.setFrame(rect, display: true)
     }
 

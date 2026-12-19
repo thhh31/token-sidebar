@@ -10,7 +10,7 @@ struct WindowChecks {
         let domain = "TokenSidebar.WindowChecks.\(UUID().uuidString)"
         guard let defaults = UserDefaults(suiteName: domain) else { fatalError("Missing test defaults") }
         let overlay = Overlay(defaults: defaults, readQuota: { _ in Quota() })
-        assert(overlay.visibleProviders == Provider.allCases)
+        assert(overlay.visibleProviders == Provider.defaultVisible)
         assert(Provider.allCases.allSatisfy { Artwork.provider($0) != nil })
         assert(Artwork.menuBarImage?.isTemplate == true)
         assert(overlay.openRefreshInterval == .oneMinute)
@@ -18,7 +18,7 @@ struct WindowChecks {
         // Older preferences can contain the retired ID. Keep the remaining
         // providers' numeric IDs stable when loading those preferences.
         defaults.set([2], forKey: "hiddenProviders")
-        assert(Overlay(defaults: defaults).visibleProviders == Provider.allCases)
+        assert(Overlay(defaults: defaults).visibleProviders == Provider.defaultVisible)
         defaults.set([2, 3], forKey: "hiddenProviders")
         assert(Overlay(defaults: defaults).visibleProviders == [.codex, .claude])
         defaults.removeObject(forKey: "hiddenProviders")

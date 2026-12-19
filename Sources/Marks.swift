@@ -6,6 +6,11 @@ extension Provider {
         case .codex: Color(red: 0.70, green: 0.54, blue: 1)
         case .claude: Color(red: 217.0 / 255, green: 119.0 / 255, blue: 87.0 / 255)
         case .antigravity: Color(red: 0.36, green: 0.69, blue: 1)
+        case .copilot: Color(red: 0.25, green: 0.73, blue: 0.31)
+        case .gemini: Color(red: 0.49, green: 0.61, blue: 1)
+        case .opencode: Color(red: 0.94, green: 0.71, blue: 0.35)
+        case .amp: Color(red: 0.93, green: 0.42, blue: 0.54)
+        case .custom: Color(red: 0.77, green: 0.76, blue: 0.74)
         }
     }
 }
@@ -31,6 +36,11 @@ enum Artwork {
         .codex: image("openai", extension: "svg", folder: "Providers"),
         .claude: image("claude", extension: "svg", folder: "Providers"),
         .antigravity: image("antigravity", extension: "svg", folder: "Providers"),
+        .copilot: image("copilot", extension: "svg", folder: "Providers"),
+        .gemini: image("gemini", extension: "svg", folder: "Providers"),
+        .opencode: image("opencode", extension: "svg", folder: "Providers"),
+        .amp: image("amp", extension: "svg", folder: "Providers"),
+        .custom: image("custom", extension: "svg", folder: "Providers"),
     ].compactMapValues { $0 }
 
     static func provider(_ model: Provider) -> NSImage? { providerImages[model] }
@@ -55,6 +65,7 @@ struct Mark: View {
         case .codex: size * 2
         case .claude: size
         case .antigravity: size * 1.35
+        case .copilot, .gemini, .opencode, .amp, .custom: size * 1.08
         }
     }
 

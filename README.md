@@ -2,7 +2,7 @@
 
 <img src="Sources/Assets/Brand/logo.svg" width="72" alt="Token Sidebar logo">
 
-A native macOS sidebar for **Codex**, **Claude Code**, and **Antigravity**. See remaining usage, reset times, and recent sessions without leaving your editor.
+A native macOS sidebar for **Codex**, **Claude Code**, and **Antigravity** — with opt-in support for **GitHub Copilot**, **Gemini CLI**, **OpenCode**, **Amp**, and **Custom CLI** scripts. See remaining usage, reset times, and recent sessions without leaving your editor.
 
 **[Download for macOS](https://github.com/thhh31/token-sidebar/releases/latest/download/TokenSidebar-macOS-universal.dmg)** · [Website](https://token-sidebar.vercel.app) · [All release files](https://github.com/thhh31/token-sidebar/releases/latest) · [Installation guide](INSTALL.md)
 

@@ -34,6 +34,11 @@ struct SessionHistory: Sendable {
             case .codex: candidates = try codex(cutoff: cutoff, now: now)
             case .claude: candidates = try claude(cutoff: cutoff, now: now)
             case .antigravity: candidates = try antigravity(cutoff: cutoff, now: now)
+            case .copilot: candidates = try copilot(cutoff: cutoff, now: now)
+            case .gemini: candidates = try gemini(cutoff: cutoff, now: now)
+            case .opencode: candidates = try opencode(cutoff: cutoff, now: now)
+            case .amp: candidates = try amp(cutoff: cutoff, now: now)
+            case .custom: candidates = []
             }
             var seen = Set<String>()
             sessions += candidates.filter { $0.updated >= cutoff }.sorted(by: Self.precedes)
@@ -151,6 +156,181 @@ struct SessionHistory: Sendable {
                 } ?? []
         }
         return previews
+    }
+
+    private func opencode(cutoff: Date, now: Date) throws -> [SessionPreview] {
+        let root = directory("OPENCODE_DATA_DIR", fallback: ".local/share/opencode")
+        let dbFile = root.appending(path: "opencode.db")
+        guard let db = PreviewDatabase(dbFile) else { return [] }
+        let columns = db.columns("session_v2")
+        guard ["id", "directory", "title", "time_updated"].allSatisfy(columns.contains) else { return [] }
+        let busyExpr = columns.contains("time_busy") ? "COALESCE(time_busy, 0)" : "0"
+        let idleExpr = columns.contains("time_idle") ? "COALESCE(time_idle, 0)" : "0"
+        let parentFilter = columns.contains("parent_id") ? "AND parent_id IS NULL" : ""
+        let archivedFilter = columns.contains("time_archived") ? "AND time_archived IS NULL" : ""
+        return try db.rows("""
+            SELECT id, directory, substr(COALESCE(title, ''), 1, 200), time_updated, \(busyExpr), \(idleExpr)
+            FROM session_v2
+            WHERE time_updated >= \(Self.milliseconds(cutoff)) \(parentFilter) \(archivedFilter)
+            ORDER BY time_updated DESC LIMIT 12
+            """) { row in
+                guard let key = row.text(0), let updated = row.date(3), updated >= cutoff else { return nil }
+                let busy = row.number(4)
+                let idle = row.number(5)
+                let fresh = now.timeIntervalSince(updated) < 300
+                let status: SessionStatus = fresh && busy > idle ? .running : .recent
+                return SessionPreview(provider: .opencode, key: key,
+                                      project: Self.project(row.text(1)),
+                                      title: Self.preview(row.text(2), limit: 90),
+                                      activity: status == .running ? "Working" : nil,
+                                      excerpt: nil, updated: updated, status: status)
+            } ?? []
+    }
+
+    private func gemini(cutoff: Date, now: Date) throws -> [SessionPreview] {
+        let root = directory("GEMINI_DATA_DIR", fallback: ".gemini/tmp")
+        var candidates: [(URL, Date)] = []
+        for project in files(root, matching: { _ in true }) {
+            try Task.checkCancellation()
+            let chats = project.appending(path: "chats")
+            for file in files(chats, matching: { $0.pathExtension == "json" || $0.pathExtension == "jsonl" }) {
+                guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]),
+                      info.isRegularFile == true, info.isSymbolicLink != true,
+                      let modified = info.contentModificationDate, modified >= cutoff else { continue }
+                candidates.append((file, modified))
+            }
+        }
+        return candidates.sorted { $0.1 > $1.1 }.prefix(12).compactMap { file, modified in
+            guard let summary = readJSONSession(file, fallbackDate: modified) else { return nil }
+            let fresh = now.timeIntervalSince(summary.updated) < 120
+            let status: SessionStatus = fresh && summary.unfinished ? .updating : .recent
+            return SessionPreview(provider: .gemini, key: file.deletingPathExtension().lastPathComponent,
+                                  project: Self.project(summary.cwd), title: summary.title,
+                                  activity: summary.activity, excerpt: summary.excerpt,
+                                  updated: summary.updated, status: status)
+        }
+    }
+
+    private func copilot(cutoff: Date, now: Date) throws -> [SessionPreview] {
+        let root = directory("COPILOT_HOME", fallback: ".copilot").appending(path: "session-state")
+        var candidates: [(URL, Date)] = []
+        for file in files(root, matching: { $0.pathExtension == "json" || $0.pathExtension == "jsonl" }) {
+            try Task.checkCancellation()
+            guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]),
+                  info.isRegularFile == true, info.isSymbolicLink != true,
+                  let modified = info.contentModificationDate, modified >= cutoff else { continue }
+            candidates.append((file, modified))
+        }
+        return candidates.sorted { $0.1 > $1.1 }.prefix(12).compactMap { file, modified in
+            guard let summary = readJSONSession(file, fallbackDate: modified) else { return nil }
+            let fresh = now.timeIntervalSince(summary.updated) < 120
+            let status: SessionStatus = fresh && summary.unfinished ? .updating : .recent
+            return SessionPreview(provider: .copilot, key: file.deletingPathExtension().lastPathComponent,
+                                  project: Self.project(summary.cwd), title: summary.title,
+                                  activity: summary.activity, excerpt: summary.excerpt,
+                                  updated: summary.updated, status: status)
+        }
+    }
+
+    private func amp(cutoff: Date, now: Date) throws -> [SessionPreview] {
+        let root = directory("AMP_DATA_DIR", fallback: ".local/share/amp").appending(path: "threads")
+        var candidates: [(URL, Date)] = []
+        for file in files(root, matching: { $0.pathExtension == "json" || $0.pathExtension == "jsonl" }) {
+            try Task.checkCancellation()
+            guard let info = try? file.resourceValues(forKeys: [.isRegularFileKey, .isSymbolicLinkKey, .contentModificationDateKey]),
+                  info.isRegularFile == true, info.isSymbolicLink != true,
+                  let modified = info.contentModificationDate, modified >= cutoff else { continue }
+            candidates.append((file, modified))
+        }
+        return candidates.sorted { $0.1 > $1.1 }.prefix(12).compactMap { file, modified in
+            guard let summary = readJSONSession(file, fallbackDate: modified) else { return nil }
+            let fresh = now.timeIntervalSince(summary.updated) < 120
+            let status: SessionStatus = fresh && summary.unfinished ? .updating : .recent
+            return SessionPreview(provider: .amp, key: file.deletingPathExtension().lastPathComponent,
+                                  project: Self.project(summary.cwd), title: summary.title,
+                                  activity: summary.activity, excerpt: summary.excerpt,
+                                  updated: summary.updated, status: status)
+        }
+    }
+
+    private struct JSONSessionSummary {
+        var cwd: String?
+        var title: String?
+        var activity: String?
+        var excerpt: String?
+        var updated: Date
+        var unfinished = false
+    }
+
+    /// Reads bounded JSON or JSONL session transcripts (at most 256 KiB) without
+    /// surfacing reasoning blocks or tool inputs.
+    private func readJSONSession(_ file: URL, fallbackDate: Date) -> JSONSessionSummary? {
+        let limit = 256 * 1024
+        guard let info = try? file.resourceValues(forKeys: [.fileSizeKey]),
+              let size = info.fileSize, size > 0,
+              let handle = try? FileHandle(forReadingFrom: file) else { return nil }
+        defer { try? handle.close() }
+        let start = file.pathExtension == "jsonl" ? max(0, size - limit) : 0
+        if start > 0 { try? handle.seek(toOffset: UInt64(start)) }
+        guard let data = try? handle.read(upToCount: limit), !data.isEmpty else { return nil }
+
+        var summary = JSONSessionSummary(updated: fallbackDate)
+        func extractText(_ value: Any?) -> String? {
+            if let str = value as? String { return Self.preview(str) }
+            if let parts = value as? [[String: Any]] {
+                for part in parts.reversed() {
+                    let kind = (part["type"] as? String ?? "").lowercased()
+                    if kind == "thinking" || kind == "reasoning" || kind.contains("tool") { continue }
+                    if let text = part["text"] as? String, let clean = Self.preview(text) { return clean }
+                }
+            }
+            return nil
+        }
+
+        if file.pathExtension == "json",
+           let obj = try? JSONSerialization.jsonObject(with: data) as? [String: Any] {
+            summary.cwd = (obj["cwd"] ?? obj["workspace"] ?? obj["projectDir"]) as? String
+            summary.title = Self.preview((obj["title"] ?? obj["summary"]) as? String, limit: 90)
+            if let ts = Self.date((obj["lastUpdated"] ?? obj["updatedAt"] ?? obj["updated_at"]) as? String) {
+                summary.updated = ts
+            }
+            if let messages = obj["messages"] as? [[String: Any]] {
+                for msg in messages.reversed() {
+                    let role = ((msg["role"] ?? msg["type"]) as? String ?? "").lowercased()
+                    if role == "assistant" || role == "model" || role == "gemini" {
+                        if let text = extractText(msg["content"] ?? msg["parts"] ?? msg["text"]) {
+                            summary.excerpt = text
+                            summary.activity = "Replied"
+                            break
+                        }
+                    }
+                }
+            }
+            return summary.title != nil || summary.excerpt != nil || summary.cwd != nil ? summary : nil
+        }
+
+        let lines = data.split(separator: 10, omittingEmptySubsequences: false)
+        for line in start > 0 ? lines.dropFirst() : lines[...] {
+            guard !line.isEmpty, let obj = try? JSONSerialization.jsonObject(with: Data(line)) as? [String: Any] else { continue }
+            if let cwd = (obj["cwd"] ?? obj["workspace"]) as? String { summary.cwd = cwd }
+            if let title = (obj["title"] ?? obj["summary"]) as? String { summary.title = Self.preview(title, limit: 90) }
+            if let ts = Self.date((obj["timestamp"] ?? obj["updatedAt"] ?? obj["updated_at"]) as? String) {
+                summary.updated = max(summary.updated, ts)
+            }
+            let role = ((obj["role"] ?? obj["type"]) as? String ?? "").lowercased()
+            if role == "assistant" || role == "model" || role == "gemini" {
+                let message = (obj["message"] as? [String: Any]) ?? obj
+                if let text = extractText(message["content"] ?? message["parts"] ?? message["text"]) {
+                    summary.excerpt = text
+                    summary.activity = "Replied"
+                    summary.unfinished = false
+                }
+            } else if role == "user" {
+                summary.unfinished = true
+                summary.activity = "Started a turn"
+            }
+        }
+        return summary.title != nil || summary.excerpt != nil || summary.cwd != nil ? summary : nil
     }
 
     static func date(_ value: String?) -> Date? {

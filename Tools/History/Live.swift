@@ -139,6 +139,8 @@ struct Locations {
             return (configured("ANTIGRAVITY_DATA_DIR").map { [$0] } ?? bases).map {
                 $0.lastPathComponent == "conversations" ? $0 : $0.appending(path: "conversations")
             }
+        case .copilot, .gemini, .opencode, .amp, .custom:
+            return []
         }
     }
 }
@@ -156,7 +158,7 @@ actor LocalReaders {
         let since = calendar.date(byAdding: .day, value: 1-period.rawValue, to: calendar.startOfDay(for: now))!
         var result = LiveReport(period: period, readAt: now)
         var used = Set<URL>()
-        for provider in Provider.allCases {
+        for provider in Provider.defaultVisible {
             try Task.checkCancellation()
             do {
                 let roots = locations.roots(provider)

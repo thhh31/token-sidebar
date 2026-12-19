@@ -3,8 +3,18 @@ import Darwin
 
 /// Only provider control requests. No chat messages, shell evaluation or account files.
 enum QuotaCLI {
+    static let customCommandKey = "customProviderCommand"
+
     static func executable(_ name: String) -> URL? {
+        guard !name.isEmpty else { return nil }
         let fm = FileManager.default
+        if name.hasPrefix("/") || name.hasPrefix("~") {
+            let expanded = (name as NSString).expandingTildeInPath
+            let url = URL(fileURLWithPath: expanded)
+            var directory: ObjCBool = false
+            return fm.fileExists(atPath: url.path, isDirectory: &directory)
+                && !directory.boolValue && fm.isExecutableFile(atPath: url.path) ? url : nil
+        }
         let home = fm.homeDirectoryForCurrentUser.path
         var paths = (ProcessInfo.processInfo.environment["PATH"] ?? "").split(separator: ":")
             .filter { $0.hasPrefix("/") }.map(String.init)
@@ -22,13 +32,33 @@ enum QuotaCLI {
     }
 
     static func read(_ model: Provider) -> Quota {
-        let name = model.quotaExecutable
+        read(model, customCommand: UserDefaults.standard.string(forKey: customCommandKey))
+    }
+
+    static func read(_ model: Provider, customCommand: String?) -> Quota {
         guard !Task.isCancelled else { return Quota() }
+        if model == .custom {
+            let raw = (customCommand ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !raw.isEmpty else { return Quota(issue: "Set command in Settings") }
+            guard let url = executable(raw) else { return Quota(issue: "Custom CLI missing") }
+            do { return try request(model, url: url) }
+            catch QuotaError.unavailable { return Quota(issue: "No quota reported") }
+            catch QuotaError.timeout { return Quota(issue: "Request timed out") }
+            catch { return Quota(issue: "Invalid JSON output") }
+        }
+        let name = model.quotaExecutable
         guard let url = executable(name) else { return Quota(issue: "\(name) CLI missing") }
         do { return try request(model, url: url) }
         catch QuotaError.unavailable { return Quota(issue: "No quota reported") }
         catch QuotaError.timeout { return Quota(issue: "Request timed out") }
         catch { return Quota(issue: "Check \(name) sign-in or version") }
+    }
+
+    private static func isOneShotJSON(_ model: Provider) -> Bool {
+        switch model {
+        case .codex, .claude: false
+        case .antigravity, .copilot, .gemini, .opencode, .amp, .custom: true
+        }
     }
 
     static func request(_ model: Provider, url: URL, timeout: TimeInterval = 18) throws -> Quota {
@@ -50,6 +80,11 @@ enum QuotaCLI {
             env["CLAUDE_CODE_AUTO_CONNECT_IDE"] = "0"
             env["CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL"] = "1"
         case .antigravity: process.arguments = ["usage", "--json"]
+        case .copilot: process.arguments = ["api", "/copilot_internal/user"]
+        case .gemini: process.arguments = ["usage", "--json"]
+        case .opencode: process.arguments = ["stats", "--days", "7", "--json"]
+        case .amp: process.arguments = ["usage", "--json"]
+        case .custom: process.arguments = []
         }
         process.environment = env
         try Task.checkCancellation()
@@ -87,7 +122,7 @@ enum QuotaCLI {
             guard count >= 0 else { throw QuotaError.malformed }
             pending.append(contentsOf: bytes.prefix(count))
             guard pending.count < 4_194_304 else { throw QuotaError.malformed }
-            if model == .antigravity {
+            if isOneShotJSON(model) {
                 if count > 0 { continue }
                 guard let obj = try JSONSerialization.jsonObject(with: pending) as? QuotaParser.JSON else { throw QuotaError.malformed }
                 return try QuotaParser.parse(model, obj)

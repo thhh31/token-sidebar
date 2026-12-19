@@ -15,16 +15,31 @@ struct Press: ButtonStyle {
 struct EdgeShape: Shape {
     var width: CGFloat
     var height: CGFloat
-    var extensions: SIMD3<Double>
+    var extensions: SIMD8<Double>
     var count: Int
 
     typealias Pair = AnimatablePair<CGFloat, CGFloat>
-    var animatableData: AnimatablePair<Pair, AnimatablePair<Pair, CGFloat>> {
-        get { .init(.init(width, height), .init(.init(extensions.x, extensions.y), extensions.z)) }
+    typealias Quad = AnimatablePair<Pair, Pair>
+    typealias Octet = AnimatablePair<Quad, Quad>
+    var animatableData: AnimatablePair<Pair, Octet> {
+        get {
+            .init(
+                .init(width, height),
+                .init(
+                    .init(.init(extensions[0], extensions[1]), .init(extensions[2], extensions[3])),
+                    .init(.init(extensions[4], extensions[5]), .init(extensions[6], extensions[7]))
+                )
+            )
+        }
         set {
             width = newValue.first.first
             height = newValue.first.second
-            extensions = .init(newValue.second.first.first, newValue.second.first.second, newValue.second.second)
+            let lo = newValue.second.first
+            let hi = newValue.second.second
+            extensions = SIMD8(
+                lo.first.first, lo.first.second, lo.second.first, lo.second.second,
+                hi.first.first, hi.first.second, hi.second.first, hi.second.second
+            )
         }
     }
 
@@ -33,7 +48,8 @@ struct EdgeShape: Shape {
         let top = rect.midY - height / 2
         let bottom = top + height
         let radius = min(width / 2, 24)
-        let xs = (0..<count).map { right - width - max(0, extensions[$0]) }
+        let rows = min(max(1, count), 8)
+        let xs = (0..<rows).map { right - width - max(0, extensions[$0]) }
         var p = Path()
         func line(_ x: CGFloat, _ y: CGFloat) { p.addLine(to: .init(x: x, y: y)) }
         func bend(_ x: CGFloat, _ y: CGFloat, _ dx: CGFloat, _ dy: CGFloat, vertical: Bool) {
@@ -46,11 +62,11 @@ struct EdgeShape: Shape {
         bend(right, top-radius, -radius, radius, vertical: true)
         line(xs[0]+radius, top)
         bend(xs[0]+radius, top, -radius, radius, vertical: false)
-        for i in 0..<(count-1) {
+        for i in 0..<(rows-1) {
             let d = xs[i+1] - xs[i]
             let direction: CGFloat = d < 0 ? -1 : 1
-            let r = min(abs(d)/2, radius, height/8)
-            let y = top + height * CGFloat(i+1) / CGFloat(count)
+            let r = min(abs(d)/2, radius, height / CGFloat(rows * 2))
+            let y = top + height * CGFloat(i+1) / CGFloat(rows)
             line(xs[i], y-r)
             if r > 0 {
                 bend(xs[i], y-r, direction*r, r, vertical: true)
@@ -58,8 +74,8 @@ struct EdgeShape: Shape {
                 bend(xs[i+1]-direction*r, y, direction*r, r, vertical: false)
             }
         }
-        line(xs[count-1], bottom-radius)
-        bend(xs[count-1], bottom-radius, radius, radius, vertical: true)
+        line(xs[rows-1], bottom-radius)
+        bend(xs[rows-1], bottom-radius, radius, radius, vertical: true)
         line(right-radius, bottom)
         bend(right-radius, bottom, radius, radius, vertical: false)
         p.closeSubpath()
@@ -71,9 +87,11 @@ struct Backdrop: View {
     let state: Overlay
     @Environment(\.accessibilityReduceMotion) var reduced
 
-    private var extents: SIMD3<Double> {
-        var result = SIMD3<Double>.zero
-        if let selection = state.selection, let index = state.visibleProviders.firstIndex(of: selection) {
+    private var extents: SIMD8<Double> {
+        var result = SIMD8<Double>.zero
+        if let selection = state.selection,
+           let index = state.visibleProviders.firstIndex(of: selection),
+           index < 8 {
             result[index] = Double(Layout.card)
         }
         return result
@@ -82,6 +100,7 @@ struct Backdrop: View {
     var body: some View {
         let tab = state.stage == .tab
         let settings = state.stage == .settings
+        let canvas = Layout.canvas(for: state.visibleProviders.count)
         let height = tab ? Layout.tab.height : settings ? Layout.settings.height : Layout.stripHeight(state.visibleProviders.count)
         let width = tab ? Layout.tab.width : settings ? Layout.settings.width : Layout.stripWidth
         ZStack {
@@ -90,11 +109,11 @@ struct Backdrop: View {
                 .animation(reduced ? nil : .smooth(duration: tab ? 0.43 : settings ? 0.34 : 0.28), value: state.stage)
                 .animation(reduced ? nil : .smooth(duration: 0.23), value: state.selection)
             Circle().fill(.white).frame(width: 4.5, height: 4.5)
-                .offset(x: Layout.canvas.width/2 - 7)
+                .offset(x: canvas.width/2 - 7)
                 .opacity(tab ? 1 : 0)
                 .animation(.easeOut(duration: 0.10).delay(tab && !reduced ? 0.19 : 0), value: tab)
         }
-        .frame(width: Layout.canvas.width, height: Layout.canvas.height)
+        .frame(width: canvas.width, height: canvas.height)
         .accessibilityHidden(true)
     }
 }
@@ -207,6 +226,7 @@ struct SidebarSurface: View {
     var body: some View {
         let settings = state.stage == .settings
         let tab = state.stage == .tab
+        let canvas = Layout.canvas(for: state.visibleProviders.count)
         let h = settings ? Layout.settings.height : Layout.stripHeight(state.visibleProviders.count)
         ZStack(alignment: .trailing) {
             Backdrop(state: state)
@@ -229,7 +249,7 @@ struct SidebarSurface: View {
                 .animation(reduced ? nil : .smooth(duration: 0.34), value: settings)
                 .allowsHitTesting(!tab).accessibilityHidden(tab)
         }
-        .frame(width: Layout.canvas.width, height: Layout.canvas.height)
+        .frame(width: canvas.width, height: canvas.height)
         .environment(\.colorScheme, .dark)
     }
 }

@@ -57,3 +57,38 @@ private func runFixture(_ provider: Provider, timeout: TimeInterval = 3, script:
         try runFixture(.claude, script: "read -r first; echo '{'")
     }
 }
+
+@Test func additionalProviderCLIs() throws {
+    let copilot = try runFixture(.copilot, script: #"""
+        test "$*" = "api /copilot_internal/user"
+        echo '{"quota_reset_date":"2027-01-01","quota_snapshots":{"premium_interactions":{"percent_remaining":83,"unlimited":false}}}'
+        """#)
+    #expect(copilot.primary?.remaining == 83)
+
+    let gemini = try runFixture(.gemini, script: #"""
+        test "$*" = "usage --json"
+        echo '{"buckets":[{"label":"Daily","remaining_fraction":0.71}]}'
+        """#)
+    #expect(gemini.primary?.remaining == 71)
+
+    let opencode = try runFixture(.opencode, script: #"""
+        test "$*" = "stats --days 7 --json"
+        echo '{"sessions":4,"prompts":15,"tokens":{"input":40000,"output":12000}}'
+        """#)
+    #expect(opencode.label == "4 sess")
+
+    let amp = try runFixture(.amp, script: #"""
+        test "$*" = "usage --json"
+        echo '{"remaining":6,"daily_cap":10}'
+        """#)
+    #expect(amp.primary?.remaining == 60)
+
+    let custom = try runFixture(.custom, script: #"""
+        test "$#" -eq 0
+        echo '{"windows":[{"label":"This week","remaining":54}]}'
+        """#)
+    #expect(custom.primary?.remaining == 54)
+
+    #expect(QuotaCLI.read(.custom, customCommand: "").issue == "Set command in Settings")
+    #expect(QuotaCLI.read(.custom, customCommand: "/nonexistent/custom-quota-cli").issue == "Custom CLI missing")
+}

@@ -43,4 +43,31 @@ import Testing
         #expect(Quota(issue: "Unavailable").label == "—")
     }
     #expect((try? parse(.claude, #"{"rate_limits_available":true,"rate_limits":{"seven_day":{"utilization":false}}}"#)) == nil)
+
+    // New providers: Copilot, Gemini CLI, OpenCode, Amp, and Custom CLI
+    let copilot = try parse(.copilot, """
+        {"quota_reset_date_utc":"2027-01-01T00:00:00Z","quota_snapshots":{
+          "premium_interactions":{"entitlement":300,"remaining":234,"percent_remaining":78.0,"unlimited":false},
+          "chat":{"unlimited":true,"percent_remaining":100}}}
+        """)
+    #expect(copilot.primary?.label == "Premium" && copilot.primary?.remaining == 78 && copilot.windows.count == 1)
+    #expect(copilot.primary?.reset != nil)
+
+    let gemini = try parse(.gemini, """
+        {"groups":[{"name":"Gemini","buckets":[{"window":"Daily","remaining_fraction":0.64,"reset_time":"2026-12-20T00:00:00Z"}]}]}
+        """)
+    #expect(gemini.primary?.remaining == 64 && gemini.label == "64% left")
+
+    let opencodeStats = try parse(.opencode, """
+        {"sessions":8,"prompts":22,"tokens":{"input":1200000,"output":250000,"reasoning":50000}}
+        """)
+    #expect(opencodeStats.label == "8 sess" && opencodeStats.windows.count == 2 && opencodeStats.windows[1].remainingLabel == "1.5M")
+
+    let amp = try parse(.amp, #"{"remaining":7.5,"daily_cap":10,"resets_at":"2026-12-20T00:00:00Z"}"#)
+    #expect(amp.primary?.remaining == 75 && amp.label == "75% left")
+
+    let custom = try parse(.custom, """
+        {"windows":[{"label":"5h","remaining":91,"resets_at":1798000000},{"label":"Weekly","used_percent":35}]}
+        """)
+    #expect(custom.primary?.label == "Weekly" && custom.primary?.remaining == 65 && custom.windows.count == 2)
 }

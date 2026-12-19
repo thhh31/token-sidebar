@@ -102,6 +102,13 @@ struct SettingsPanel: View {
                 .toggleStyle(.switch)
                 .accessibilityLabel("Enable \(model.name)")
                 .controlSize(.small)
+                if model == .custom && visible {
+                    TextField("Executable path (prints JSON)", text: $state.customCommand)
+                        .textFieldStyle(.roundedBorder)
+                        .font(.system(size: 11, design: .monospaced))
+                        .onSubmit { state.feed.refresh() }
+                        .accessibilityLabel("Custom CLI executable path")
+                }
             }
             Button { state.panelTab = .limits } label: {
                 HStack {

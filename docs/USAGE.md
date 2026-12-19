@@ -9,6 +9,21 @@ Each percentage is the share **remaining** in a provider-reported window. The si
 | Codex | Weekly limit when available, otherwise the first reported window | `codex app-server` with `account/rateLimits/read` |
 | Claude Code | Weekly limit when available, otherwise the first reported window | `claude` with the `get_usage` control request |
 | Antigravity | Gemini weekly limit when available, then another weekly or available window | `agy usage --json` |
+| GitHub Copilot *(opt-in)* | Monthly premium-request allowance remaining | `gh api /copilot_internal/user` |
+| Gemini CLI *(opt-in)* | Daily or weekly quota bucket remaining | `gemini usage --json` |
+| OpenCode *(opt-in)* | Quota window when available, otherwise 7-day session activity | `opencode stats --days 7 --json` |
+| Amp *(opt-in)* | Daily allowance or reported quota window remaining | `amp usage --json` |
+| Custom CLI *(opt-in)* | First weekly/monthly or reported window from your script | Direct executable path (no shell) printing JSON |
+
+For **Custom CLI**, point Settings → Sidebar to an executable script that prints JSON to stdout:
+
+```json
+{
+  "windows": [
+    { "label": "This week", "remaining": 74, "resets_at": "2026-12-25T00:00:00Z" }
+  ]
+}
+```
 
 - **Hover** over a ring to see its limits. Click the ring or pin to keep the details open. Click again to unpin.
 - **Open the gear** to choose providers and set separate refresh intervals. The defaults are one minute while open and two minutes while collapsed or hidden.
@@ -28,6 +43,10 @@ Opening **Sessions** reads local records for the enabled providers. Project name
 | Codex | `~/.codex/state_*.sqlite` and recent transcript tails under `~/.codex/sessions/` | `CODEX_HOME` |
 | Claude Code | Recent transcript tails under `~/.claude/projects/` | `CLAUDE_CONFIG_DIR` |
 | Antigravity | `conversation_summaries.db` under `~/.gemini/antigravity/`, `~/.gemini/antigravity-cli/` or `~/.config/antigravity/` | `ANTIGRAVITY_DATA_DIR` |
+| GitHub Copilot | Recent session logs under `~/.copilot/session-state/` | `COPILOT_HOME` |
+| Gemini CLI | Recent chat logs under `~/.gemini/tmp/*/chats/` | `GEMINI_DATA_DIR` |
+| OpenCode | `opencode.db` (`session_v2`) under `~/.local/share/opencode/` | `OPENCODE_DATA_DIR` |
+| Amp | Recent thread files under `~/.local/share/amp/threads/` | `AMP_DATA_DIR` |
 
 The app opens databases read-only and reads at most the last 256 KiB of each selected transcript. It keeps limits and previews in memory. Provider choices and refresh intervals are saved in macOS preferences.
 
