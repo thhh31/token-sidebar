@@ -6,16 +6,15 @@ A native macOS sidebar for **Codex**, **Claude Code**, and **Antigravity**. See 
 
 ![Token Sidebar with Claude Code usage pinned beside three provider rings](docs/mockups/preview.png)
 
-*Illustrative usage data.*
-
 ## Install with AI
 
-Give your coding agent this repository and paste the following prompt.
+Paste this into your coding agent to get Token Sidebar automatically.
 
 ```text
-Install Token Sidebar on my Mac from this repository.
-Follow .agents/skills/install-token-sidebar/SKILL.md,
-verify the installation, and open the app.
+Install Token Sidebar on my Mac.
+Clone https://github.com/thhh31/token-sidebar.git if needed.
+Read .agents/skills/install-token-sidebar/SKILL.md and follow
+its steps to build, install, verify, and launch the app.
 ```
 
 [AI installation skill](.agents/skills/install-token-sidebar/SKILL.md) · [Manual installation](INSTALL.md)

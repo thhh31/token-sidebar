@@ -9,8 +9,16 @@ The app is native SwiftUI and AppKit with no third-party package dependencies.
 
 ## Install from source
 
-1. Clone this repository or choose **Code → Download ZIP** on GitHub and extract it. Open Terminal in the project directory.
-2. If the Command Line Tools are missing, run `xcode-select --install` and finish the installer. Check the compiler with `xcrun swiftc --version`.
+1. Open Terminal. If the Command Line Tools are missing, run `xcode-select --install` and finish the installer. Check the compiler with `xcrun swiftc --version`.
+2. Download the source by cloning the public repository.
+
+   ```sh
+   git clone https://github.com/thhh31/token-sidebar.git
+   cd token-sidebar
+   ```
+
+   You can also choose **Code → Download ZIP** on GitHub and open Terminal in the extracted directory.
+
 3. Build the app.
 
    ```sh
