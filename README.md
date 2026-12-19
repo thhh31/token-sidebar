@@ -4,7 +4,7 @@
 
 A native macOS sidebar for **Codex**, **Claude Code**, and **Antigravity**. See remaining usage, reset times, and recent sessions without leaving your editor.
 
-**[Download for macOS](https://github.com/thhh31/token-sidebar/releases/latest/download/TokenSidebar-macOS-universal.dmg)** · [All release files](https://github.com/thhh31/token-sidebar/releases/latest) · [Installation guide](INSTALL.md)
+**[Download for macOS](https://github.com/thhh31/token-sidebar/releases/latest/download/TokenSidebar-macOS-universal.dmg)** · [Website](https://token-sidebar.vercel.app) · [All release files](https://github.com/thhh31/token-sidebar/releases/latest) · [Installation guide](INSTALL.md)
 
 macOS 14+ · Apple silicon and Intel · No Swift required
 

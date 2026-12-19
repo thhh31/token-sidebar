@@ -37,3 +37,6 @@ __pycache__/
 
 # Local-only marketing artwork
 /docs/mockups/local/
+
+# Vercel local project link
+.vercel/
