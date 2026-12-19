@@ -1,4 +1,5 @@
 import SwiftUI
+import os
 
 enum RefreshInterval: Int, CaseIterable {
     case thirtySeconds = 30
@@ -99,7 +100,9 @@ final class Overlay: NSObject {
     var customCommand: String {
         didSet {
             guard customCommand != oldValue else { return }
-            defaults.set(customCommand, forKey: QuotaCLI.customCommandKey)
+            let value = customCommand
+            defaults.set(value, forKey: QuotaCLI.customCommandKey)
+            customCommandLock.withLock { $0 = value }
         }
     }
 
@@ -108,6 +111,7 @@ final class Overlay: NSObject {
     private static let openRefreshIntervalKey = "openRefreshInterval"
     private static let collapsedRefreshIntervalKey = "collapsedRefreshInterval"
     @ObservationIgnored private let defaults: UserDefaults
+    @ObservationIgnored private let customCommandLock: OSAllocatedUnfairLock<String>
     @ObservationIgnored private let panel = Panel(contentRect: .zero, styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
     @ObservationIgnored private var timer: Task<Void, Never>?
     @ObservationIgnored private var keyboard = false
@@ -120,7 +124,10 @@ final class Overlay: NSObject {
             let hidden = defaults.array(forKey: Self.hiddenProvidersKey) as? [Int] ?? []
             visibleProviders = Provider.defaultVisible.filter { !hidden.contains($0.rawValue) }
         }
-        customCommand = defaults.string(forKey: QuotaCLI.customCommandKey) ?? ""
+        let initialCustom = defaults.string(forKey: QuotaCLI.customCommandKey) ?? ""
+        customCommand = initialCustom
+        let lock = OSAllocatedUnfairLock(initialState: initialCustom)
+        customCommandLock = lock
         let previous = RefreshInterval(rawValue: defaults.integer(forKey: "refreshInterval"))
         openRefreshInterval = RefreshInterval(rawValue: defaults.integer(forKey: Self.openRefreshIntervalKey))
             ?? previous ?? .oneMinute
@@ -128,7 +135,7 @@ final class Overlay: NSObject {
             ?? previous ?? .twoMinutes
         collapsedRefreshInterval = collapsed
         let reader: QuotaFeed.Reader = readQuota ?? { provider in
-            QuotaCLI.read(provider, customCommand: UserDefaults.standard.string(forKey: QuotaCLI.customCommandKey))
+            QuotaCLI.read(provider, customCommand: lock.withLock { $0 })
         }
         feed = QuotaFeed(interval: collapsed.seconds, read: reader)
         super.init()
